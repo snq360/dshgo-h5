@@ -114,7 +114,11 @@ function check(name, cond, detail) {
 
   global.fetch = async () => { throw new Error('network down'); };
   const netFail = await providers.fetchModels({ baseURL: 'https://x/v1', apiKey: 'k' });
-  check('fetchModels network failure reported', netFail.ok === false && netFail.status === 0);
+  check('fetchModels network failure reported', netFail.ok === false && netFail.status === 0 && /跨域|CORS/.test(netFail.detail));
+
+  global.fetch = async () => { throw new Error('Blocked by CORS policy: Access-Control-Allow-Origin missing'); };
+  const corsFail = await providers.fetchModels({ baseURL: 'https://x/v1', apiKey: 'k' });
+  check('fetchModels CORS block classified distinctly', corsFail.ok === false && /CORS|跨域/.test(corsFail.detail));
   global.fetch = originalFetch;
 
   // 14. Concurrency queue: bounded parallelism, isolated context, error isolation, cancel, dedupe, cleanup
