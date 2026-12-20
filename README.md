@@ -9,6 +9,7 @@ DSHGO 是一个可本地运行的 HTML5 AI 对话应用：
 - **本地离线回复引擎**（`js/local-brain.js`）：浏览器内规则 + 知识库组织回答，不联网检索，无外部依赖；支持中英文识别、多轮上下文、会话内备注、流式分块输出与中断响应。
 - **内置远程服务适配层**（`js/providers.js`）：OpenAI 兼容接口，模型列表由 `/models` 实时拉取，聊天走 `/chat/completions`，优先流式输出；失败、超时、跨域或无密钥时自动回退本地引擎。
 - **Agent 面板**（`js/agents.js`）：通用对话、摘要、翻译、代码助手、系统自检、提示词辅助六个内置 Agent；选择后切换对应模式与提示词。Agent 只做前端文本处理与白名单自检，不提供 shell、文件读写或凭据访问。
+- **有界并发任务队列**（`js/concurrency.js` + `js/worker.js`）：Web Worker 可用时把后台文本任务放到 Worker，不可用时主线程降级；队列按设备核心数限制在途任务，每个任务拥有独立上下文、结果与错误状态，可单独取消。
 - **额度与 G 币**（`js/rules.js` 纯规则 + `js/app.js` 控制器）：每日免费条数、广告奖励消息与 G 币、G 币兑换消息；规则不依赖 DOM，可被冒烟测试直接验证。
 - **Builda SDK 桥接**（`js/sdk-bridge.js`）：宿主环境存在时走 `Builda.runtime.ready()` 握手与 `Builda.privateKV` 存储；无宿主时降级本机浏览器存储。激励广告只调用真实 SDK 接口；宿主不可用或广告失败/关闭时不发放奖励，不模拟广告。
 
@@ -22,6 +23,8 @@ css/styles.css          样式（深浅色、响应式、安全区、Agent 卡�
 js/local-brain.js       本地离线回复引擎
 js/rules.js             额度 / G 币纯规则（无 DOM、无网络）
 js/agents.js            内置 Agent 注册表与前端文本处理助手
+js/concurrency.js       有界并发任务队列（隔离上下文 / 取消 / 错误隔离 / 去重）
+js/worker.js            后台文本 Worker（仅离线格式化，无 DOM、无存储、无网络）
 js/config.js            内置服务地址与构建期密钥占位（不允许在 UI 编辑）
 js/providers.js         远程 OpenAI 兼容适配层（模型列表、错误分类、超时、流式、轮换）
 js/sdk-bridge.js        Builda SDK 桥接（ready / privateKV / 激励广告 / 内购能力探测）
@@ -53,7 +56,7 @@ cd dist && python3 -m http.server 18103
 rm -rf dist && mkdir -p dist/css dist/js
 cp index.html dist/
 cp css/styles.css dist/css/
-cp js/local-brain.js js/rules.js js/agents.js js/config.js js/providers.js js/sdk-bridge.js js/app.js dist/js/
+cp js/local-brain.js js/rules.js js/agents.js js/concurrency.js js/worker.js js/config.js js/providers.js js/sdk-bridge.js js/app.js dist/js/
 python3 - <<'PY'
 import zipfile, pathlib
 root = pathlib.Path('dist')
@@ -85,6 +88,15 @@ bundle 只包含运行时文件；不含 `.builda-agent/`、测试源码以外�
 | 代码助手 | 报错拆解与排查方向 | 问题拆解、调试思路、风险提示；不执行代码 | 可用 |
 | 系统自检 | 预定义状态检查 | SDK / 存储 / 额度 / 服务 / 脚本加载 | 可用 |
 | 提示词辅助 | 结构化提示词草稿 | 角色、目标、背景、约束、输出格式模板 | 可用 |
+
+## 并发模型（前端边界）
+
+- **线程模型**：纯静态 H5，**没有 Node 进程、后端线程池或操作系统线程**。主线程负责 UI 渲染与异步请求；Web Worker（浏览器支持时）承担摘要 / 提示词 / 翻译草稿等后台文本任务；Worker 不可用时自动降级为主线程异步执行，UI 状态如实标注。
+- **并行度**：并发上限取 `min(设备核心数 navigator.hardwareConcurrency, 内置上限 4)`，资源不足不会硬凑固定线程数；实际核心数、上限与 Worker 可用性显示在 Agent 面板队列头部与系统自检中。
+- **任务隔离**：每个子任务持有独立上下文对象、结果与错误状态；任务失败只影响自身，不污染队列中其他任务；重复 `key` 的在途任务不会重复入队。
+- **取消与清理**：排队中或运行中的任务可单独取消（`AbortController` 中止信号）；已完成 / 失败 / 取消的任务可一键清理；队列空闲后 `allSettled` 解除等待。
+- **请求边界**：模型请求沿用适配层的 30 秒超时、错误分类与信号中止；队列限制在途并发以避免请求风暴；远程接口失败仅回退对应任务，不拖垮整个队列。
+- **未实现项**：当前不存在后端沙箱、进程池或多机调度；未来若接入后端，需先做命令白名单、参数校验、破坏性操作确认与审计记录。
 
 ## 参考开源项目（仅借鉴交互与分类思路，未复制源码、图片或文案）
 
