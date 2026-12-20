@@ -13,10 +13,20 @@
     return (url || '').trim().replace(/\/+$/, '');
   }
 
-  function classifyError(status, bodyText) {
-    if (!status) return { kind: 'network', message: '网络连接失败（可能是跨域限制或接口不可达），已回退本地引擎。' };
+  function classifyError(status, bodyText, err) {
+    if (!status) {
+      const msg = (err && err.message) || '';
+      const looksCors = /cors|access-control|cross-origin/i.test(msg);
+      if (looksCors) {
+        return { kind: 'cors-blocked', message: '请求被浏览器跨域(CORS)策略拦截：上游响应缺少允许来源的响应头；前端无法绕过，已回退本地引擎。' };
+      }
+      return {
+        kind: 'network',
+        message: '请求未收到服务端响应：网络不可达、连接被重置，或跨域(CORS)被浏览器拦截（浏览器对这两类失败通常不暴露状态码）；已回退本地引擎。'
+      };
+    }
     if (status === 401) return { kind: 'auth', message: '接口返回 401：服务密钥无效或缺失。' };
-    if (status === 403) return { kind: 'forbidden', message: '接口返回 403：访问被拒绝（地区、权限或跨域限制）。' };
+    if (status === 403) return { kind: 'forbidden', message: '接口返回 403：访问被拒绝（地区或权限限制）。' };
     if (status === 429) return { kind: 'rate', message: '接口返回 429：请求过于频繁或额度受限，请稍后重试。' };
     if (status >= 500) return { kind: 'server', message: `接口返回 ${status}：服务端错误，稍后可重试。` };
     return { kind: 'http', message: `接口返回 ${status}：${(bodyText || '').slice(0, 120)}` };
@@ -72,7 +82,7 @@
       if (!models.length) return { ok: false, status: res.status, models: [], detail: '模型列表为空，或返回结构无法解析。' };
       return { ok: true, status: res.status, models, detail: `已获取 ${models.length} 个模型。` };
     } catch (e) {
-      return { ok: false, status: 0, models: [], detail: classifyError(0, '').message };
+      return { ok: false, status: 0, models: [], detail: classifyError(0, '', e).message };
     }
   }
 
@@ -140,7 +150,7 @@
         throw { kind: 'timeout', message: `请求超过 ${REQUEST_TIMEOUT_MS / 1000} 秒未响应，已回退本地引擎。` };
       }
       if (e && e.kind) throw e;
-      throw classifyError(0, '');
+      throw classifyError(0, '', e);
     } finally {
       clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', onAbort);
@@ -172,7 +182,7 @@
       return { ok: true, status: res.status, latencyMs: latency, detail: `连接成功，模型 ${cfg.model}，延迟 ${latency} ms。` };
     } catch (e) {
       const latency = Math.round(performance.now() - started);
-      return { ok: false, status: 0, latencyMs: latency, detail: classifyError(0, '').message };
+      return { ok: false, status: 0, latencyMs: latency, detail: classifyError(0, '', e).message };
     }
   }
 
