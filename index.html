@@ -104,6 +104,14 @@
           <div id="service-status" class="service-status" role="status" aria-live="polite"></div>
         </div>
         <div id="agent-list" class="agent-list"></div>
+        <section class="task-panel">
+          <div class="panel-head-row">
+            <h3>并行子任务队列</h3>
+            <button id="task-clear" class="ghost-btn small" type="button">清理已结束任务</button>
+          </div>
+          <p id="task-runtime" class="setting-hint" role="status" aria-live="polite"></p>
+          <div id="task-list" class="task-list"></div>
+        </section>
       </section>
 
       <section id="view-wallet" class="view panel-view" hidden>
@@ -195,6 +203,7 @@
   <script src="js/local-brain.js"></script>
   <script src="js/rules.js"></script>
   <script src="js/agents.js"></script>
+  <script src="js/concurrency.js"></script>
   <script src="js/config.js"></script>
   <script src="js/providers.js"></script>
   <script src="js/sdk-bridge.js"></script>
