@@ -13,11 +13,18 @@
 
 ### 内置服务端点（OpenAI 兼容）
 
-| 端点 | VM 状态 | 结论 | 浏览器 CORS |
+| 端点 / 方法 | VM 状态（2026-12-20） | 响应头与结论 | 浏览器 CORS |
 | --- | --- | --- | --- |
-| `https://apihub.agnes-ai.com/v1/models` | HTTP 503，上游连接超时；另一次返回空回复（curl 52） | VM 出口当前无法到达该服务；未取得模型列表 JSON；本交付 `config.service.apiKey` 为空，远程补全不可用，回退本地引擎 | 未复核 |
+| `GET /v1/models` | HTTP 503，envoy `upstream connect error ... connection timeout`；另一次探测返回空回复（curl 52） | 响应为纯文本，未出现 `Access-Control-Allow-Origin`；未取得模型列表 JSON；`config.service.apiKey` 为空，远程补全不可用，回退本地引擎 | 未复核 |
+| `OPTIONS /v1/models`（预检） | HTTP 503 | 未返回 `Access-Control-Allow-Origin`、`Access-Control-Allow-Methods`、`Access-Control-Allow-Headers`；预检在当前不可达状态下无法通过 | 未复核 |
+| `OPTIONS /v1/chat/completions`（预检） | HTTP 503 | 同上，无 CORS 响应头 | 未复核 |
+| `POST /v1/chat/completions` | HTTP 503，上游连接超时 | 纯文本错误体，无 CORS 头；补全请求未在带合法密钥的浏览器环境跑通 | 未复核 |
 
-**结论**：本次探测未从 VM 拉到模型列表，也未在浏览器端复核连通性。应用不预设、不硬编码任何模型名；模型选项只能来自服务端 `/models` 的真实返回。列表为空、请求失败或密钥无效时，界面如实显示失败原因，不伪造模型条目。聊天补全请求同样未在带合法密钥的浏览器环境跑通。
+**SDK 代理能力核对**：已读取 SDK 0.42.0 类型定义与指南，公开方法为 privateKV、配置表、runtime、音频、麦克风、广告、内购、排行榜、事件、whoami、requestToken、serverTime、roleInfo 等；**不存在通用 HTTP/fetch 代理或请求转发桥接**，无法借助宿主隐藏密钥或绕过 CORS。
+
+**结论**：本次探测未从 VM 拉到模型列表，也未在浏览器端复核连通性。应用不预设、不硬编码任何模型名；模型选项只能来自服务端 `/models` 的真实返回。列表为空、请求失败或密钥无效时，界面如实显示失败原因，不伪造模型条目。已收到响应时错误按 401 / 403 / 429 / 5xx 分类；未收到响应时提示网络不可达或跨域拦截（浏览器对二者通常不暴露状态码），本地离线引擎兜底，不声明跨域已解决。
+
+**上游恢复后待复核清单**：① `/models` 与 `/chat/completions` 的 `Access-Control-Allow-Origin`、`Access-Control-Allow-Methods`、`Access-Control-Allow-Headers`；② 预检 OPTIONS 状态码；③ 模型列表 JSON 结构（`data[].id` / 裸数组兼容路径）；④ 补全响应 `choices[0].message` 结构与流式 SSE 分块格式；⑤ 浏览器端真实可达性、首 token 延迟与 401/429/5xx 回退表现。
 
 ### 本地大模型评估
 
@@ -44,7 +51,7 @@
 | 14 | 模型列表解析 | 兼容 `data[]` / 裸数组 / 名称缺省；非法输入返回空数组 | PASS（两种结构解析正确；字符串/null 输入返回 `[]`） | A |
 | 15 | 请求体构造 | 使用选中模型、保留历史消息、标记流式 | PASS（`buildChatBody` model=selected-model，messages 完整，stream=true） | A |
 | 16 | 校验与内置源 | 缺地址/缺模型被拒绝；内置源字段映射正确；无地址返回 null；无自定义预设导出 | PASS（validate/validateBase、builtInSource 分支全部通过；`listPresets` 不存在） | A |
-| 17 | 模型列表获取（mock） | 成功解析 2 个模型；401 标记失败；网络拒绝标记 status=0 | PASS（注入 mock fetch 三路结果均符合预期） | A |
+| 17 | 模型列表获取（mock） | 成功解析 2 个模型；401 标记失败；网络拒绝标记 status=0；CORS 拦截错误单独归类 | PASS（注入 mock fetch 四路结果：成功 / 401 / 网络失败 / CORS 拦截，均符合预期） | A |
 | 18 | 激励广告发奖 | 仅 SDK 返回 `success: true` 后 `+5`；其余结果不发奖 | 桥接层 PASS：`earned`；应用层额度累加与存档逻辑审阅通过，未在浏览器驱动 mock 弹窗 | A（桥接）/ C（UI） |
 | 19 | 广告未完成 / 失败不发奖 | `ok:false`、`success:false`、异常、BUSY 均不增加额度 | 桥接层 PASS：`skipped` / `failed` / `busy` 三路分类正确；应用层不发奖分支审阅通过 | A（桥接）/ C（UI） |
 | 20 | 广告加载超时 | SDK promise 不 settle 时不能永久停留「准备中」；12s 超时退出且不发奖 | 桥接层 PASS：永不 resolve 的 promise 在短测试超时下返回 `timeout`；应用层 watchdog 审阅通过 | A（桥接）/ C（UI） |
@@ -80,7 +87,7 @@
 
 - `builda check`：engine=h5，sdk=ok，sdk-compat=ok，builda-notices=0，grant=present。
 - `bundle-check dshgo-web.zip`：`bundle=ok`，`bundle-engine=h5`，`sdk-injected=ok`；包内运行时文件为 `index.html`、`css/styles.css`、`js/local-brain.js`、`js/rules.js`、`js/agents.js`、`js/concurrency.js`、`js/worker.js`、`js/config.js`、`js/providers.js`、`js/sdk-bridge.js`、`js/app.js`（共 11 个）。
-- `builda publish dshgo-web.zip`：`action=update-draft`，`sync=ok`，stage=`pending-app-publish`；gameId `GD:46855180:2`；orientation `portrait`；bundleVersion `656345b905061bc22ba5804bd622baad`；bundleSize 34623 字节；bundleMd5 `6820b085dd4d21c58f88a167abf40fcf`；bundle-compat=ok。上传包不含源码文档、`.env`、缓存、`node_modules`、sourcemap 与 SDK 文件本体。
+- `builda publish dshgo-web.zip`：`action=update-draft`，`sync=ok`，stage=`pending-app-publish`；gameId `GD:46855180:2`；orientation `portrait`；bundleVersion `409c50feb198ee3d0d92b5811910a660`；bundleSize 34865 字节；bundleMd5 `74c12d630d78dc8eeb53dd5ae0dbf0c7`；bundle-compat=ok。上传包不含源码文档、`.env`、缓存、`node_modules`、sourcemap 与 SDK 文件本体。
 
 ### 公开仓库
 
